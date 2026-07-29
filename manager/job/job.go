@@ -19,6 +19,7 @@ package job
 import (
 	"time"
 
+	"github.com/docker/go-connections/tlsconfig"
 	"go.opentelemetry.io/otel"
 	"gorm.io/gorm"
 
@@ -44,7 +45,7 @@ type Job struct {
 
 // New returns a new Job.
 func New(cfg *config.Config, gdb *gorm.DB) (*Job, error) {
-	j, err := internaljob.New(&internaljob.Config{
+	redisConfig := &internaljob.Config{
 		Addrs:            cfg.Database.Redis.Addrs,
 		MasterName:       cfg.Database.Redis.MasterName,
 		Username:         cfg.Database.Redis.Username,
@@ -53,7 +54,23 @@ func New(cfg *config.Config, gdb *gorm.DB) (*Job, error) {
 		SentinelPassword: cfg.Database.Redis.SentinelPassword,
 		BrokerDB:         cfg.Database.Redis.BrokerDB,
 		BackendDB:        cfg.Database.Redis.BackendDB,
-	}, internaljob.GlobalQueue)
+	}
+
+	if redisTLS := cfg.Database.Redis.TLS; redisTLS != nil {
+		tlsCfg, err := tlsconfig.Client(tlsconfig.Options{
+			CAFile:             redisTLS.CACert,
+			CertFile:           redisTLS.Cert,
+			KeyFile:            redisTLS.Key,
+			InsecureSkipVerify: redisTLS.InsecureSkipVerify,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		redisConfig.TLSConfig = tlsCfg
+	}
+
+	j, err := internaljob.New(redisConfig, internaljob.GlobalQueue)
 	if err != nil {
 		return nil, err
 	}
