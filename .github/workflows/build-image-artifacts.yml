@@ -1,0 +1,73 @@
+name: Build Image Artifacts
+
+# Builds manager/scheduler images as loadable tarballs and attaches them to a
+# GitHub Release, so a fork can ship images without Docker Hub / cosign secrets.
+# Download the .tar.gz from the Releases page, then: docker load / retag / push to ECR.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to create/update (e.g. redis-tls-fix)'
+        required: true
+        default: redis-tls-fix
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.module }} tarball
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        module: ['manager', 'scheduler']
+    timeout-minutes: 120
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "git_revision=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image (linux/amd64) and load into runner
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: build/images/${{ matrix.module }}/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          build-args: |
+            GITVERSION=git-${{ steps.meta.outputs.git_revision }}
+            VERSION=${{ steps.meta.outputs.tag }}
+          tags: dragonfly/${{ matrix.module }}:${{ steps.meta.outputs.tag }}
+
+      - name: Save image to compressed tarball
+        run: |
+          docker save dragonfly/${{ matrix.module }}:${{ steps.meta.outputs.tag }} \
+            | gzip > ${{ matrix.module }}-${{ steps.meta.outputs.tag }}-amd64.tar.gz
+          ls -lh ${{ matrix.module }}-${{ steps.meta.outputs.tag }}-amd64.tar.gz
+
+      - name: Attach tarball to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          files: ${{ matrix.module }}-${{ steps.meta.outputs.tag }}-amd64.tar.gz
