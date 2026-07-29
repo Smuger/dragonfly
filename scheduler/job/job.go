@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/docker/go-connections/tlsconfig"
 	"github.com/dragonflyoss/machinery/v1"
 	"github.com/go-playground/validator/v10"
 	"golang.org/x/sync/errgroup"
@@ -97,6 +98,20 @@ func New(cfg *config.Config, resource resource.Resource, dialOptions ...grpc.Dia
 		SentinelPassword: cfg.Database.Redis.SentinelPassword,
 		BrokerDB:         cfg.Database.Redis.BrokerDB,
 		BackendDB:        cfg.Database.Redis.BackendDB,
+	}
+
+	if redisTLS := cfg.Database.Redis.TLS; redisTLS != nil {
+		tlsCfg, err := tlsconfig.Client(tlsconfig.Options{
+			CAFile:             redisTLS.CACert,
+			CertFile:           redisTLS.Cert,
+			KeyFile:            redisTLS.Key,
+			InsecureSkipVerify: redisTLS.InsecureSkipVerify,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		redisConfig.TLSConfig = tlsCfg
 	}
 
 	globalJob, err := internaljob.New(redisConfig, internaljob.GlobalQueue)
